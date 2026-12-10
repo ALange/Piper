@@ -2,6 +2,19 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.23.15] - 2026-12-10
+
+### Fixed
+- **A Signal contact's message could still go unanswered even after the one in 1.23.14 became
+  diagnosable.** signal-cli only fills in a sender's phone number once it separately knows it, which
+  for someone's first message before that's shared (Signal's own Phone Number Privacy) it may not.
+  Such a message now gets one more chance before being discarded: Piper asks signal-cli's own
+  `getUserStatus` for the Signal account id behind every number already linked and enabled here, and
+  matches the message's sender against those. This never discovers or trusts a new number -- only a
+  number already linked and enabled can ever be matched this way, exactly the same check as always --
+  it only lets a message genuinely from one of them get through when its own envelope happens to omit
+  the number that would otherwise have identified them directly.
+
 ## [1.23.14] - 2026-12-10
 
 ### Fixed

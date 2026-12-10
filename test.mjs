@@ -9197,6 +9197,7 @@ cd "$dir" && PROFILE_MAX_BYTES=$max exec node ${helper} "\${rest[@]}"
 	let failAllSends = false;
 	let sendDelayMs = 0; // artificial latency on a "send" RPC's own response -- see the race test below
 	const attempted = []; // every "send" RPC's message, delivered or not -- sent only gets the delivered ones
+	let userStatuses = []; // getUserStatus's own canned reply -- [{number, uuid}], empty unless a test sets it
 	setSignalSpawn(() => {
 		const fake = new EventEmitter();
 		fake.stdout = new PassThrough();
@@ -9208,6 +9209,10 @@ cd "$dir" && PROFILE_MAX_BYTES=$max exec node ${helper} "\${rest[@]}"
 					attempted.push(msg.params.message);
 					if (failAllSends) { fake.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { message: "simulated send failure" } })}\n`); return; }
 					sent.push(msg.params);
+				}
+				if (msg.method === "getUserStatus") {
+					fake.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: userStatuses })}\n`);
+					return;
 				}
 				fake.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} })}\n`);
 			};
@@ -9241,6 +9246,23 @@ cd "$dir" && PROFILE_MAX_BYTES=$max exec node ${helper} "\${rest[@]}"
 		recentAuditRows(10).some((r) => r.action === "signal.message.discarded" && r.target === "60266949-1afd-4c78-aa87-204d457597f6" && /no phone number/.test(r.detail)),
 		"unlike the stranger case above, this one must leave a record of why it could not be routed",
 	);
+
+	// Same shape of message, but this time signal-cli's own getUserStatus says that UUID belongs to a
+	// number already linked and enabled here -- resolveByAccountId must pick that up and route it
+	// exactly as if sourceNumber had carried it all along, never discovering or trusting a new number.
+	userStatuses = [{ number: "+15551112222", uuid: "60266949-1afd-4c78-aa87-204d457597f6" }];
+	liveChild.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "receive", params: { envelope: { source: "60266949-1afd-4c78-aa87-204d457597f6", dataMessage: { message: "resolved via account id" } } } })}\n`);
+	await waitFor(() => turns.length > 0);
+	assert.equal(turns[0].prompt, "resolved via account id");
+	await waitFor(() => sent.length > 0);
+	assert.equal(sent[0].recipient[0], "+15551112222", "answered to the number that UUID resolved to, not the UUID itself");
+	assert.ok(
+		recentAuditRows(10).some((r) => r.action === "signal.message.resolved_by_account_id" && r.target === "+15551112222"),
+		"resolving it this way is itself worth a record, not just silently treated the same as an ordinary message",
+	);
+	userStatuses = [];
+	turns.length = 0;
+	sent.length = 0;
 
 	liveChild.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "receive", params: { envelope: { sourceNumber: "+15551112222", dataMessage: { message: "hello agent" } } } })}\n`);
 	await waitFor(() => turns.length > 0);
