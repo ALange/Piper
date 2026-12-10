@@ -2,6 +2,19 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.23.14] - 2026-12-10
+
+### Fixed
+- **A Signal contact's first message could vanish with no trace at all, answered or logged nowhere.**
+  signal-cli identifies a sender by their Signal account ID first; it only learns their phone number
+  once that is separately shared (Signal's own Phone Number Privacy can delay or withhold this,
+  especially on someone's first message to a number they weren't already in contact with). Piper's own
+  routing can only match an inbound message to a linked contact by phone number, so a message that
+  arrives without one could never be routed -- correctly, since there is nothing to match it to -- but
+  it was also the one case, among several that discard a message for one reason or another, that left
+  no audit record of it happening at all. It's now logged the same way every other discarded message
+  already was, so this is diagnosable instead of looking like nothing arrived.
+
 ## [1.23.13] - 2026-11-26
 
 ### Changed

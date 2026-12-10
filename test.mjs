@@ -9228,6 +9228,20 @@ cd "$dir" && PROFILE_MAX_BYTES=$max exec node ${helper} "\${rest[@]}"
 	assert.equal(turns.length, 0, "an unlinked number never reaches a turn");
 	assert.equal(sent.length, 0, "and never gets a reply");
 
+	// A sender signal-cli cannot yet put a phone number to (it only knows them by UUID, e.g. their first
+	// message before sharing their number under Phone Number Privacy) cannot be matched to signal_contacts
+	// at all -- this must still be discarded, same as any other unroutable message, but -- unlike that --
+	// it used to vanish with no trace anywhere (confirmed against production 2026-12-10: a contact's first
+	// message after linking left zero record of ever arriving). It must now be diagnosable.
+	liveChild.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "receive", params: { envelope: { source: "60266949-1afd-4c78-aa87-204d457597f6", dataMessage: { message: "hi, no number on file yet" } } } })}\n`);
+	await new Promise((r) => setTimeout(r, 100));
+	assert.equal(turns.length, 0, "cannot be matched to any linked number, so no turn either");
+	assert.equal(sent.length, 0);
+	assert.ok(
+		recentAuditRows(10).some((r) => r.action === "signal.message.discarded" && r.target === "60266949-1afd-4c78-aa87-204d457597f6" && /no phone number/.test(r.detail)),
+		"unlike the stranger case above, this one must leave a record of why it could not be routed",
+	);
+
 	liveChild.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", method: "receive", params: { envelope: { sourceNumber: "+15551112222", dataMessage: { message: "hello agent" } } } })}\n`);
 	await waitFor(() => turns.length > 0);
 	assert.equal(turns[0].prompt, "hello agent");
