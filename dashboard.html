@@ -636,7 +636,7 @@
         </div>
         <table>
           <thead><tr>
-            <th>session</th><th>model</th><th title="the Pi version in the agent\u2019s container, against the one the gateway runs">Pi</th><th class="num" title="average token generation speed of this session, tokens per second">gen tok/s</th><th class="num" title="average prompt processing speed of this session, tokens per second">prompt tok/s</th><th class="num">age</th><th class="num">last used</th>
+            <th>session</th><th>owner</th><th>model</th><th title="the Pi version in the agent\u2019s container, against the one the gateway runs">Pi</th><th class="num" title="average token generation speed of this session, tokens per second">gen tok/s</th><th class="num" title="average prompt processing speed of this session, tokens per second">prompt tok/s</th><th class="num">age</th><th class="num">last used</th>
             <th class="num">expires in</th><th>on</th><th class="num">reqs</th><th class="num">cost</th><th>state</th><th></th>
           </tr></thead>
           <tbody id="rows"></tbody>
@@ -1789,7 +1789,7 @@ function render(d) {
   var tbody = $('rows');
   if (!S.length) {
     var tr = el('tr');
-    tr.appendChild(cell('no live agents', 'empty')).colSpan = 13;
+    tr.appendChild(cell('no live agents', 'empty')).colSpan = 14;
     tbody.replaceChildren(tr);
   } else {
     // Conversations first, then the one-off generations, each by whichever expires soonest.
@@ -1807,6 +1807,7 @@ function render(d) {
         fp.appendChild(badge);
       }
       tr.appendChild(fp);
+      tr.appendChild(cell(s.owner));
       tr.appendChild(cell(modelKey(s)));
       tr.appendChild(piCell(s.piVersion, s.piStatus, null, d.hostPiVersion));
       tr.appendChild(speedCell(s.speed, 'gen'));

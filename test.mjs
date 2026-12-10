@@ -3148,6 +3148,28 @@ assert.equal(isExitCommand(undefined), false);
 		assert.equal(snap2.sessions.find((r) => r.fingerprint === fingerprint(one.id)).expiresAction, "ends", "a first request with no caller-chosen id, that may be a one-off, ends");
 		assert.equal(snap2.keepMs, 1e12);
 	}
+
+	// The owner column the Live chats page shows: the key's own name, or "key / agent" for an agent's
+	// chat -- the same label the Containers page already shows for the container it runs in -- never
+	// the raw key id, and read fresh every snapshot (so renaming a key updates it immediately, unlike
+	// capturing record.keyName once at creation would).
+	{
+		const ctl = make();
+		const ownerKey = apiKeys.create({ name: "owner-test-key", expiresAt: 0 }).record;
+		const ownerAgent = await createAgent({ keyId: ownerKey.id, name: "owner-test-agent" });
+		ctl.acquire("owner-key-chat", { id: ownerKey.id });
+		ctl.acquire("owner-agent-chat", { id: ownerKey.id, agent: { id: ownerAgent.id, name: ownerAgent.name } });
+		ctl.acquire("owner-unknown-chat", { id: "no-such-key" });
+		const snap = await ctl.snapshot();
+		const by = Object.fromEntries(snap.sessions.map((r) => [r.fingerprint, r]));
+		assert.equal(by[fingerprint("owner-key-chat")].owner, "owner-test-key");
+		assert.equal(by[fingerprint("owner-agent-chat")].owner, "owner-test-key / owner-test-agent");
+		assert.equal(by[fingerprint("owner-unknown-chat")].owner, "(deleted key)");
+		apiKeys.update(ownerKey.id, { name: "owner-test-key-renamed" });
+		assert.equal((await ctl.snapshot()).sessions.find((r) => r.fingerprint === fingerprint("owner-key-chat")).owner, "owner-test-key-renamed", "read fresh, not captured once");
+		await deleteAgent(ownerAgent.id);
+		apiKeys.remove(ownerKey.id);
+	}
 	// The displayed countdown freezes while a turn is actually running -- reap() already leaves a
 	// busy session alone no matter how stale lastUsedAt looks (above), so a countdown ticking toward
 	// zero during a long turn would be misleading: it never actually fires until the turn ends.

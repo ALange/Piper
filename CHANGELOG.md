@@ -2,6 +2,13 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.24.2] - 2026-12-10
+
+### Added
+- **An "owner" column on the dashboard's Live chats page**, showing who a running chat belongs to by
+  name -- the key's own name, or "key / agent" for an agent's chat -- the same label the Containers
+  page already shows, never the raw API key.
+
 ## [1.24.1] - 2026-12-10
 
 ### Fixed
