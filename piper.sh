@@ -160,8 +160,23 @@ start() {
 }
 
 # The Pi version this host runs, which the image has to match.
+# Where this host's Pi actually is: PI_AGENT_PACKAGE if set, else Pi's own "managed install" (Pi
+# 1.6.0+; ~/.pi/agent/install/current-version names the live release under releases/), else the
+# conventional npm-global package -- same order and same two layouts lib/models.mjs's pi() resolves,
+# since this is the same question asked from a shell script instead: which Pi is actually running
+# here. Checked by hand once already (2026-12): a managed install with no PI_AGENT_PACKAGE override
+# made this fall through to the empty, long-gone npm-global path and refuse to build at all.
 host_pi_version() {
-	local dir="${PI_AGENT_PACKAGE:-$(npm root -g 2>/dev/null)/@earendil-works/pi-coding-agent}"
+	local dir="${PI_AGENT_PACKAGE:-}"
+	if [ -z "$dir" ]; then
+		local install_root="$HOME/.pi/agent/install" current
+		if [ -f "$install_root/current-version" ]; then
+			current="$(tr -d '[:space:]' < "$install_root/current-version" 2>/dev/null)"
+			[ -n "$current" ] && [ -f "$install_root/releases/$current/node_modules/@earendil-works/pi-coding-agent/package.json" ] \
+				&& dir="$install_root/releases/$current/node_modules/@earendil-works/pi-coding-agent"
+		fi
+	fi
+	[ -n "$dir" ] || dir="$(npm root -g 2>/dev/null)/@earendil-works/pi-coding-agent"
 	[ -f "$dir/package.json" ] || die "cannot find the Pi package (looked in $dir); set PI_AGENT_PACKAGE"
 	"$NODE" -p "require('$dir/package.json').version"
 }

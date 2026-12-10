@@ -2,6 +2,16 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.24.1] - 2026-12-10
+
+### Fixed
+- **`./piper.sh image` could refuse to build at all on a host whose Pi is a "managed install" (Pi
+  1.6.0+), with "cannot find the Pi package."** It asked a different, older question than the gateway
+  itself now does: it only ever looked at the conventional npm-global location (or PI_AGENT_PACKAGE),
+  never the managed-install layout `lib/models.mjs` has recognized since 1.23.7 -- so a host that
+  migrated to it could run the gateway fine while its own image-build helper no longer could find Pi
+  at all. Checks the same two layouts, the same way, now.
+
 ## [1.24.0] - 2026-12-10
 
 ### Added
