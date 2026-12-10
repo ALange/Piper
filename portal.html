@@ -1084,9 +1084,23 @@ function saveConvos() {
   // r.ok must be checked explicitly: fetch only rejects on a network failure, not on a 4xx/5xx response,
   // so a too-large save (413) would otherwise look identical to a successful one and go unnoticed --
   // leaving the server-side copy silently stale until another device or a fresh login pulls it back.
+  // The warning's own wording has to match which of those actually happened: a 413 really is "too
+  // large", but any other failure (a 5xx, or the fetch itself rejecting on a network blip) is not --
+  // telling someone with a perfectly small history that it is "too large" sent them looking in
+  // completely the wrong place (confirmed 2026-12-10: a key's saved history was under 1MB, every save
+  // that month had actually succeeded server-side, and the real cause never reached the server at all).
   api('api/history', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: packed })
-    .then(function (r) { $('syncwarn').hidden = r.ok; })
-    .catch(function () { $('syncwarn').hidden = false; /* local copy still has it */ });
+    .then(function (r) {
+      if (r.ok) { $('syncwarn').hidden = true; return; }
+      $('syncwarn').textContent = r.status === 413
+        ? 'Chat history is too large to save to your account — it only exists in this browser tab until it\'s trimmed. Delete an old chat to fix this.'
+        : 'Chat history could not be saved to your account right now (server said HTTP ' + r.status + ') — it only exists in this browser tab for now. Your chats are safe locally; this should clear up on its own once it is saved successfully again.';
+      $('syncwarn').hidden = false;
+    })
+    .catch(function () {
+      $('syncwarn').textContent = 'Chat history could not be saved to your account — the connection to the server failed. It only exists in this browser tab for now; it will sync again once the connection is back.';
+      $('syncwarn').hidden = false;
+    });
 }
 function pullHistory() {
   return apiJson('api/history').then(function (d) {

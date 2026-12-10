@@ -2,6 +2,18 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.23.16] - 2026-12-10
+
+### Fixed
+- **The client portal's "chat history could not be saved" warning always claimed the history was too
+  large, even when that was not why it failed.** It covers two very different cases the same way: a
+  real 413 from the server (genuinely too large) and anything else -- a different server error, or the
+  save request never reaching the server at all. The second case now says so instead, since blaming
+  size when a save actually failed for an unrelated reason sends someone looking in the wrong place
+  entirely (confirmed against a real case 2026-12-10: a key saw this warning with a chat history well
+  under a megabyte, nowhere near the limit -- every one of its saves that month had, in fact, already
+  succeeded; the one that triggered it never reached the server at all).
+
 ## [1.23.15] - 2026-12-10
 
 ### Fixed
