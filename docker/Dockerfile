@@ -26,7 +26,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
        bash ca-certificates git ripgrep curl wget jq unzip zip xz-utils file xxd less procps psmisc \
-       vim-tiny nano sudo openssh-client rsync \
+       vim-tiny nano sudo openssh-client rsync tzdata \
        python3 python3-pip python3-venv pipx \
        build-essential pkg-config libssl-dev \
        binwalk \

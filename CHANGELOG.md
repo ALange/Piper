@@ -2,6 +2,16 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.24.0] - 2026-12-10
+
+### Added
+- **A timezone for containers (Settings -> Containers -> CONTAINER_TZ).** Every chat's container ran
+  on UTC with no way to change it. Set an IANA name like `Europe/Warsaw` and it's baked into every
+  container's own clock -- `date`, log timestamps, a terminal session, anything Pi itself runs -- not
+  just what one process happens to see. Needs the image rebuilt (`./piper.sh image`): it installs
+  `tzdata`, without which a named zone silently has no effect. Like CONTAINER_NETWORK, it applies to a
+  chat's next start; an already-running container keeps whatever it started with until then.
+
 ## [1.23.16] - 2026-12-10
 
 ### Fixed

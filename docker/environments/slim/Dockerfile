@@ -17,7 +17,7 @@ RUN test -n "${PI_VERSION}" || (echo "PI_VERSION is required; build with ./piper
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-       bash ca-certificates git ripgrep curl jq unzip zip file less procps \
+       bash ca-certificates git ripgrep curl jq unzip zip file less procps tzdata \
        python3 python3-pip python3-venv \
   && rm -rf /var/lib/apt/lists/*
 
