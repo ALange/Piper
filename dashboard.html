@@ -1725,10 +1725,15 @@ function render(d) {
   var live = d.count;
   var working = S.filter(function (s) { return s.inflight > 0; }).length;
   var idle = live - working;
-  var oneShot = S.filter(function (s) { return (s.requests || 0) <= 1; }).length;
-  // A session used exactly once is a one-off generation (a title, summary or suggestion request),
-  // not a conversation. A brand-new chat is indistinguishable from one until it is continued, so
-  // it starts here and moves across on its second turn.
+  // A one-off generation (a title, summary or suggestion request) is exactly the session the server
+  // itself would still reap under ONE_SHOT_TTL_MS rather than the much longer idle/lifetime window --
+  // s.expiresBecause already says so, the same way it decides what to actually do. requests <= 1
+  // alone over-counted this: a *named* session (a real conversation, an agent's own call) used only
+  // once so far looks identical to a true one-shot by that measure, even though it can never be
+  // reaped as one -- it is always governed by SESSION_IDLE_MS instead, confirmed against production
+  // 2026-12-13 (an agent's own repeated, named, single-use sessions all showed "one-off" here while
+  // actually expiring on the 20-minute idle window, not ONE_SHOT_TTL_MS's 5 minutes).
+  var oneShot = S.filter(function (s) { return s.expiresBecause === 'one-shot'; }).length;
   var conversations = live - oneShot;
   var requests = S.reduce(function (a, s) { return a + (s.requests || 0); }, 0);
   var models = tally(S, modelKey).length;
@@ -1794,14 +1799,14 @@ function render(d) {
   } else {
     // Conversations first, then the one-off generations, each by whichever expires soonest.
     var ordered = S.slice().sort(function (a, b) {
-      var ao = (a.requests || 0) <= 1 ? 1 : 0;
-      var bo = (b.requests || 0) <= 1 ? 1 : 0;
+      var ao = a.expiresBecause === 'one-shot' ? 1 : 0;
+      var bo = b.expiresBecause === 'one-shot' ? 1 : 0;
       return ao - bo || a.expiresInMs - b.expiresInMs;
     });
     tbody.replaceChildren.apply(tbody, ordered.map(function (s) {
       var tr = el('tr');
       var fp = cell(s.fingerprint, 'fp');
-      if ((s.requests || 0) <= 1) {
+      if (s.expiresBecause === 'one-shot') {
         var badge = el('span', 'one-off');
         badge.className = 'badge';
         fp.appendChild(badge);

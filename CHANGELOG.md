@@ -2,6 +2,17 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.24.3] - 2026-12-13
+
+### Fixed
+- **The dashboard's Live chats page could label a real, ongoing conversation "one-off"**, implying it
+  would be reaped by the short `ONE_SHOT_TTL_MS` window rather than the much longer idle/lifetime
+  one. The badge (and the one-off count, and the sort grouping) went purely by "used once so far" --
+  which a genuine one-off generation and a brand-new *named* session (a real conversation, an agent's
+  own repeated calls) look identical by, even though a named session can never actually be reaped that
+  way. They now go by the same `expiresBecause` the server itself already uses to decide what to
+  actually do, so the label matches the real governing timeout.
+
 ## [1.24.2] - 2026-12-10
 
 ### Added
