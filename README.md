@@ -1028,7 +1028,7 @@ on write, so a bad one is rejected with a message rather than reaching the runni
 | Access Control | `DASHBOARD_SESSION_MS` | `12h` | How long a dashboard sign-in lasts. `0` keeps it until the browser closes. |
 | Sessions | `MAX_SESSIONS` | `128` | Cap on live sessions; the least-recently-used is disposed past it. |
 | Sessions | `SESSION_MAX_LIFETIME_MS` | `1d` | The longest one Pi process runs before it is stopped (counted from when it started); the chat resumes on its next message. |
-| Sessions | `SESSION_IDLE_MS` | `10m` | Stop a running chat after this long without a request; its container is kept. |
+| Sessions | `SESSION_IDLE_MS` | `10m` | Stop a running chat after this long without a request; its container is kept. An agent can override it with its own idle timeout (Agents → edit the agent), for one whose chats are each a separate, one-off task rather than a back-and-forth conversation. |
 | Sessions | `CHAT_KEEP_MS` | `30d` | How long a stopped chat's container and session are kept after its last message, then the chat ends. `0` keeps them for ever. |
 | Sessions | `ONE_SHOT_TTL_MS` | `2m` | End a session used exactly once and then quiet this long (its container is removed). `0` disables. |
 | Limits | `BODY_LIMIT` | `33554432` | Largest accepted request body, in bytes. |

@@ -2,6 +2,18 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.25.0] - 2026-12-13
+
+### Added
+- **An agent can now have its own idle timeout, overriding the gateway's SESSION_IDLE_MS** (Agents →
+  edit the agent → "idle timeout"). Same "10m"/"90s" form as the gateway setting itself, blank
+  follows it. For an agent whose chats are each a separate, one-off processing task rather than a
+  back-and-forth conversation -- it can be reclaimed on its own, much shorter schedule, without
+  needing the gateway-wide ONE_SHOT_TTL_MS everywhere else too (which only ever applies to genuinely
+  anonymous one-shot requests, never a named session like an agent's own call, regardless of how few
+  times it has been used). Read fresh on every check, so changing it takes effect immediately, even
+  for a chat already running.
+
 ## [1.24.3] - 2026-12-13
 
 ### Fixed

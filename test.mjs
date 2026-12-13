@@ -3170,6 +3170,35 @@ assert.equal(isExitCommand(undefined), false);
 		await deleteAgent(ownerAgent.id);
 		apiKeys.remove(ownerKey.id);
 	}
+
+	// An agent's own idleMs overrides the controller's default SESSION_IDLE_MS for its own chats --
+	// read fresh on every check, the same as the owner label above, so clearing it takes effect on the
+	// very next reap/snapshot, not just for a session spawned after the change.
+	{
+		const ctl = make(); // idleMs: 10_000 by default
+		const idleKey = apiKeys.create({ name: "idle-test-key", expiresAt: 0 }).record;
+		const idleAgent = await createAgent({ keyId: idleKey.id, name: "idle-test-agent" });
+		agents.update(idleAgent.id, { idleMs: 2_000 }); // shorter than the controller's own 10s
+		const plain = ctl.acquire("idle-plain-chat", { id: idleKey.id }).record;
+		const viaAgent = ctl.acquire("idle-agent-chat", { id: idleKey.id, agent: { id: idleAgent.id, name: idleAgent.name } }).record;
+		// Past the agent's own 2s, but still inside the controller's own 10s.
+		plain.lastUsedAt = Date.now() - 3_000;
+		viaAgent.lastUsedAt = Date.now() - 3_000;
+		const snap = await ctl.snapshot();
+		const by = Object.fromEntries(snap.sessions.map((r) => [r.fingerprint, r]));
+		assert.ok(by[fingerprint("idle-plain-chat")].expiresInMs > 0, "still within the controller's own 10s idle window");
+		assert.equal(by[fingerprint("idle-agent-chat")].expiresInMs, 0, "already past the agent's own, shorter 2s window");
+		assert.deepEqual(ctl.reap(Date.now()), ["idle-agent-chat"], "only the agent's own chat is stopped -- the plain one is still within the controller's own window");
+		assert.equal(ctl.has("idle-plain-chat"), true);
+		assert.equal(ctl.has("idle-agent-chat"), false, "stopped (not ended: it is named, so resumable)");
+		assert.equal(ctl.acquire("idle-agent-chat", { id: idleKey.id, agent: { id: idleAgent.id, name: idleAgent.name } }).resumed, true);
+		const resumed = ctl.acquire("idle-agent-chat", { id: idleKey.id, agent: { id: idleAgent.id, name: idleAgent.name } }).record;
+		resumed.lastUsedAt = Date.now() - 3_000;
+		agents.update(idleAgent.id, { idleMs: null }); // cleared: follows the controller's own 10s again
+		assert.deepEqual(ctl.reap(Date.now()), [], "cleared, so it now gets the same (longer) window as the plain chat");
+		await deleteAgent(idleAgent.id);
+		apiKeys.remove(idleKey.id);
+	}
 	// The displayed countdown freezes while a turn is actually running -- reap() already leaves a
 	// busy session alone no matter how stale lastUsedAt looks (above), so a countdown ticking toward
 	// zero during a long turn would be misleading: it never actually fires until the turn ends.
@@ -5655,6 +5684,17 @@ assert.equal(isExitCommand(undefined), false);
 	assert.equal(piInvocation(specA, { defaultModel: agentDefaultModel(recA), idHash: chatIdHash("chat-a") }).env.PIPER_DEFAULT_MODEL, "p/m", "a new chat starts on the agent's model");
 	agents.update(architect.id, { model: null, thinking: null });
 
+	// idleMs: an agent's own override of SESSION_IDLE_MS (lib/sessions.mjs's own #idleMsFor uses this).
+	assert.throws(() => agents.create({ keyId: OWNER, name: "bad-idle", idleMs: -1 }), /idle timeout/);
+	assert.throws(() => agents.update(architect.id, { idleMs: -5 }), /idle timeout/);
+	agents.update(architect.id, { idleMs: 300_000 });
+	assert.equal(agents.get(architect.id).idleMs, 300_000);
+	assert.equal(agents.get(architect.id).idleMs, agentView(agents.get(architect.id)).idleMs);
+	agents.update(architect.id, { idleMs: 0 });
+	assert.equal(agents.get(architect.id).idleMs, 0, "0 is a real choice (expire the moment it is used), not coerced into blank");
+	agents.update(architect.id, { idleMs: null });
+	assert.equal(agents.get(architect.id).idleMs, null, "blank clears it, back to following SESSION_IDLE_MS");
+
 	// Sessions never cross: the same client id on the main port, on each agent, under another key.
 	const sid = (credential) => scopedSessionId(credential, "same-id");
 	const cred = { id: OWNER };
@@ -5743,10 +5783,18 @@ assert.equal(isExitCommand(undefined), false);
 	assert.deepEqual(Object.keys(listed).sort(), ["agents", "host", "keys", "portRange"]);
 	assert.ok(listed.agents.find((a) => a.name === "architect" && a.status === "listening" && a.port === listeningPort(architect.id)));
 	assert.equal(listed.keys.find((k) => k.id === doomed.id).usable, false, "a revoked key is not offered");
-	const made = await dpost("/dashboard/agents", { keyId: OWNER, name: "researcher", workspace: "own" });
+	const made = await dpost("/dashboard/agents", { keyId: OWNER, name: "researcher", workspace: "own", idleMs: "5m" });
 	assert.equal(made.status, 201);
 	const rid = made.json.created;
 	assert.equal(made.json.agents.find((a) => a.id === rid).status, "listening");
+	// idleMs over the wire: the same "10m"/"90s" form SESSION_IDLE_MS itself takes, parsed and
+	// validated server-side (checkedIdleMs), and read back the same way the Settings page's own
+	// duration fields are (a plain ms number plus a formatted display string).
+	assert.deepEqual([made.json.agents.find((a) => a.id === rid).idleMs, made.json.agents.find((a) => a.id === rid).idleMsDisplay], [300_000, "5m"]);
+	assert.equal((await dpost(`/dashboard/agents/${rid}`, { idleMs: "not-a-duration" })).status, 400, "an unparseable duration is the client's fault, named for the field");
+	assert.match((await dpost(`/dashboard/agents/${rid}`, { idleMs: "not-a-duration" })).json.error.message, /idle timeout/);
+	const cleared = await dpost(`/dashboard/agents/${rid}`, { idleMs: "" });
+	assert.deepEqual([cleared.json.agents.find((a) => a.id === rid).idleMs, cleared.json.agents.find((a) => a.id === rid).idleMsDisplay], [null, ""], "blank clears it over the wire too");
 	assert.equal((await dpost("/dashboard/agents", { keyId: OWNER, name: "researcher" })).status, 400, "a duplicate is the client's fault");
 	assert.equal((await dpost("/dashboard/agents", { keyId: "nope", name: "x" })).status, 404);
 	assert.equal((await dpost("/dashboard/agents/00000000/disable", {})).status, 404);
