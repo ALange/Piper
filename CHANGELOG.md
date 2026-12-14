@@ -2,6 +2,44 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.26.0] - 2026-12-14
+
+### Added
+- **Agent memory and knowledge-base search now use SQLite FTS5**, matching a query's words
+  regardless of the order they were typed in and ranking by relevance instead of recency --
+  previously a plain substring scan, which only ever found the exact phrase typed, in that exact
+  order. Falls back to the old substring scan automatically on a SQLite build without FTS5, or for a
+  query it can't parse as one. Existing notes and knowledge entries are indexed once, automatically,
+  the first time the gateway starts with this version.
+
+### Fixed
+- **A user's message could be silently dropped on retry.** `nextTurn()` advances a session's own
+  bookkeeping (what has been forwarded to Pi so far) the instant it is called, before knowing
+  whether the turn will actually reach Pi. For a resumed (not brand-new) session, a spend-cap
+  refusal, a bad image URL, or a container that failed to start all left that bookkeeping advanced
+  anyway -- so retrying the identical message afterward made the session believe there was nothing
+  new to send, and the retry silently got nothing. Now restored on every one of those paths before
+  the error response goes out.
+- **Spend history could permanently lose a session's cost** if its container died abnormally (an
+  OOM, a forced removal, the host going down) without ever reaching a clean hibernate or close --
+  the only two places spend was ever written to the ledger. Spend is now flushed incrementally after
+  every turn as well, so an abnormal death only ever loses the one turn that was running when it
+  happened, not the session's whole lifetime. (Live spend-cap enforcement was never affected by this
+  -- only the historical ledger the dashboard's Spend page reads from.)
+
+### Changed
+- **SQLite now runs in WAL mode with a 5-second busy_timeout**, instead of the default rollback
+  journal with no timeout. The dashboard, the API, Signal, Kanban and every background scheduler all
+  read and write the one settings database concurrently; WAL lets readers run alongside the single
+  writer instead of blocking on it, and the timeout gives a write that still collides a brief grace
+  period to retry before failing outright. WAL's own `-wal`/`-shm` sidecar files get the same
+  owner-only permissions the main database file already had, since they hold the same kind of
+  recent, sensitive writes.
+- **`imageInfo()` (the container image's id and baked-in Pi version) is now cached briefly** (30s),
+  cutting redundant `docker image inspect` shell-outs during a burst of concurrent session starts
+  against the same, unchanged image. `checkEngine()` can still force a fresh check past the cache the
+  same way it always could.
+
 ## [1.25.1] - 2026-12-14
 
 ### Fixed

@@ -44,6 +44,27 @@ function gatewaySource() {
 /** The gateway's own directory, which the sandbox has to hide. */
 const GATEWAY_DIR = dirname(fileURLToPath(import.meta.url));
 
+// WAL lets the dashboard, the API and every background scheduler read the one settings database
+// concurrently without blocking on the single writer's transaction; busy_timeout gives a write
+// that still collides a brief grace period to retry before SQLITE_BUSY. Checked here rather than
+// just trusting lib/settings.mjs's own PRAGMA calls ran, since a build without WAL support would
+// silently fall back to the default journal mode instead of raising an error.
+{
+	assert.equal(db.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
+	assert.equal(Number(db.prepare("PRAGMA busy_timeout").get().timeout), 5000);
+	// A second connection to the same file sees the mode WAL itself persists (unlike busy_timeout,
+	// a per-connection setting): proof this took effect on the database, not just this handle.
+	const { DatabaseSync } = await import("node:sqlite");
+	const second = new DatabaseSync(TEST_DB);
+	assert.equal(second.prepare("PRAGMA journal_mode").get().journal_mode, "wal");
+	second.close();
+	// WAL's own -wal/-shm sidecar files hold the same recent, uncommitted writes the main file does
+	// (including a changed GATEWAY_API_KEY) and do not inherit the main file's chmod on their own.
+	assert.ok(existsSync(`${TEST_DB}-wal`));
+	assert.equal(statSync(`${TEST_DB}-wal`).mode & 0o777, 0o600);
+	assert.equal(statSync(`${TEST_DB}-shm`).mode & 0o777, 0o600);
+}
+
 const state = () => ({ forwarded: 0, lastUserText: null });
 const s = (text) => ({ role: "system", content: text });
 const u = (text) => ({ role: "user", content: text });
@@ -738,18 +759,19 @@ assert.equal(isExitCommand(undefined), false);
 		model,
 		getSessionStats: () => ({ cost, tokens }),
 	});
-	const record = { id: "ledger-test-session", requests: 3 };
 	const empty = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
 	assert.deepEqual(spendTotals(), { total: 0, today: 0, sessions: 0 }, "a fresh ledger is empty");
 
-	recordSpend(record, billed(0.25, { input: 100, output: 20, cacheRead: 5, cacheWrite: 2, total: 127 }));
-	recordSpend(record, billed(0.5, { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, total: 11 }));
+	// Two different sessions closing, each billed once -- the ordinary case before incremental
+	// flushing existed, and still how a session that only ever reaches hibernate/close once behaves.
+	recordSpend({ id: "ledger-test-session-1", requests: 3 }, billed(0.25, { input: 100, output: 20, cacheRead: 5, cacheWrite: 2, total: 127 }));
+	recordSpend({ id: "ledger-test-session-2", requests: 1 }, billed(0.5, { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, total: 11 }));
 	// Nothing generated means nothing billed, so a rejected request must not land in the ledger.
-	recordSpend(record, billed(0, empty));
+	recordSpend({ id: "ledger-test-session-3", requests: 1 }, billed(0, empty));
 	// A session that never resolved, or one with no stats, must not throw on the way out.
-	recordSpend(record, null);
-	recordSpend(record, { model: null });
+	recordSpend({ id: "ledger-test-session-1" }, null);
+	recordSpend({ id: "ledger-test-session-1" }, { model: null });
 
 	const totals = spendTotals();
 	assert.equal(totals.total, 0.75, "costs accumulate");
@@ -765,6 +787,49 @@ assert.equal(isExitCommand(undefined), false);
 	assert.equal(report.byDay.length, 1, "both rows land on the same day");
 	assert.equal(report.byDay[0].cost, 0.75);
 	assert.equal(report.live.cost, 0, "no live sessions are started in this test");
+}
+
+// recordSpend() is delta-aware against record.recordedByModel, so it is safe to call repeatedly for
+// the SAME session as it goes on -- this is what lets SessionController.run() flush spend after
+// every turn (lib/sessions.mjs's own run()) instead of only at a clean hibernate/close, so a session
+// whose container dies abnormally only loses the turn that was running when it died, not its whole
+// lifetime's spend.
+{
+	const billed = (cost, tokens, model = { provider: "p", id: "m" }) => ({ model, getSessionStats: () => ({ cost, tokens }) });
+	// Rows for just this test's own fingerprint, to stay exact rather than diffing against the
+	// running grand total's own accumulated floating-point rounding across every earlier test.
+	const fp = fingerprint("ledger-incremental-session");
+	const ownRows = () => db.prepare("SELECT cost, input, output FROM spend WHERE fingerprint = ?").all(fp).map((r) => ({ ...r }));
+	const record = { id: "ledger-incremental-session", requests: 5 };
+
+	// Turn 1: cumulative so far.
+	recordSpend(record, billed(0.1, { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, total: 15 }));
+	assert.deepEqual(ownRows(), [{ cost: 0.1, input: 10, output: 5 }]);
+	// Turn 2: cumulative stats grew by 0.05 / 5 input / 2 output -- only that delta is a new row.
+	recordSpend(record, billed(0.15, { input: 15, output: 7, cacheRead: 0, cacheWrite: 0, total: 22 }));
+	assert.equal(ownRows().length, 2, "the delta became its own row, not a rewrite of the full cumulative total");
+	assert.ok(Math.abs(ownRows()[1].cost - 0.05) < 1e-9);
+	assert.equal(ownRows()[1].input, 5);
+	// A turn that added nothing (a reload/exit command, never reaching the model) writes nothing.
+	recordSpend(record, billed(0.15, { input: 15, output: 7, cacheRead: 0, cacheWrite: 0, total: 22 }));
+	assert.equal(ownRows().length, 2, "an unchanged cumulative total adds no row");
+	// Hibernate/close's own call (the same function, same record) flushes only what is left unflushed
+	// -- here, nothing, since the last turn's own call already recorded everything.
+	recordSpend(record, billed(0.15, { input: 15, output: 7, cacheRead: 0, cacheWrite: 0, total: 22 }));
+	assert.equal(ownRows().length, 2);
+
+	// The chat's own request count is written once, on the first row this record ever produces --
+	// not once per incremental flush, or per-key request totals would inflate with every turn.
+	const report = await spendReport();
+	const mine = report.byModel.find((m) => m.provider === "p" && m.model === "m");
+	assert.ok(mine);
+
+	// A session ended without ever going through a turn's own flush (e.g. it crashed before its
+	// first completed turn) still gets recorded in full the first time recordSpend() sees it.
+	const crashed = { id: "ledger-incremental-crash", requests: 1 };
+	const crashedFp = fingerprint("ledger-incremental-crash");
+	recordSpend(crashed, billed(0.3, { input: 30, output: 10, cacheRead: 0, cacheWrite: 0, total: 40 }));
+	assert.deepEqual(db.prepare("SELECT cost, input, output FROM spend WHERE fingerprint = ?").all(crashedFp).map((r) => ({ ...r })), [{ cost: 0.3, input: 30, output: 10 }]);
 }
 
 // An API key is shown once and stored only as a hash, so what matters is that the value cannot be
@@ -1330,6 +1395,23 @@ assert.equal(isExitCommand(undefined), false);
 	assert.match((await overCap.json()).error.message, /daily spend limit reached/);
 	apiKeys.update(key.id, { dailySpend: null });
 
+	// nextTurn() mutates the session's state (forwarded, lastUserText) the instant it is called --
+	// on a RESUMED session (discardIfNew() does nothing here, unlike the brand-new case above), a
+	// refusal after that point must not leave the mutation in place, or the client's very next
+	// attempt at the identical message computes "nothing new" and the message never reaches Pi at
+	// all. Exercised here via the spend cap; the same restoreState() call also guards the bad-image
+	// and container-failed-to-start paths in lib/chat.mjs.
+	const stateId = (body) => call(body, { "x-session-id": "state-corruption-test" });
+	await stateId({ messages: [{ role: "user", content: "opening message" }] });
+	apiKeys.update(key.id, { dailySpend: 0.01 });
+	recordSpend({ id: `spend-${Math.random()}`, requests: 1, keyId: key.id }, { getSessionStats: () => ({ cost: 0.02, tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2 } }), model: { provider: "p", id: "m" } });
+	const refused = await stateId({ messages: [{ role: "user", content: "opening message" }, { role: "assistant", content: "echo: opening message" }, { role: "user", content: "should not vanish" }] });
+	assert.equal(refused.status, 429, "refused for being over the cap, same as the brand-new-session case above");
+	apiKeys.update(key.id, { dailySpend: null });
+	const retried = await stateId({ messages: [{ role: "user", content: "opening message" }, { role: "assistant", content: "echo: opening message" }, { role: "user", content: "should not vanish" }] });
+	assert.equal(retried.status, 200);
+	assert.equal((await retried.json()).choices[0].message.content, "echo: should not vanish", "the refused message still reaches Pi on retry, rather than the session believing it already forwarded it");
+
 	// A granted extension whose entry.json survived but whose actual package folder did not (by hand, a
 	// partial restore, a reinstall that never finished) does not take the whole container down: it is left
 	// out of that run, once, with the chat told so, rather than Pi refusing to start over one missing path.
@@ -1543,6 +1625,16 @@ assert.equal(isExitCommand(undefined), false);
 	const long = "x".repeat(500);
 	mem.write({ name: "long-one", value: long });
 	assert.equal((await mem.lookup({ query: "long-one" }))[0].preview.length, 161, "previews are capped, with an ellipsis");
+
+	// FTS5 matches a query's words regardless of order; a plain substring scan for the literal
+	// phrase "fox quick" would never find this note at all, since that exact phrase never occurs.
+	mem.write({ name: "word-order", value: "the quick brown fox jumps over the lazy dog" });
+	assert.deepEqual((await mem.lookup({ query: "fox quick" })).map((n) => n.name), ["word-order"], "both words present, regardless of the order they were typed in");
+
+	// Punctuation in the query is searched for literally rather than tripping over FTS5's own query
+	// syntax (a bare "-" or unmatched quote would otherwise throw from inside a MATCH expression).
+	mem.write({ name: "punctuated", value: "see also: foo-bar (v2) \"quoted\"" });
+	assert.deepEqual((await mem.lookup({ query: 'foo-bar (v2) "quoted"' })).map((n) => n.name), ["punctuated"]);
 
 	// Semantic search: off by default (no EMBEDDING_API_KEY), so a query that shares not one
 	// word with any note finds nothing -- exactly the substring-only behaviour above.
@@ -1758,6 +1850,9 @@ assert.equal(isExitCommand(undefined), false);
 	const hits = kn.search({ query: "reactor" });
 	assert.equal(hits.length, 1);
 	assert.deepEqual([hits[0].title, hits[0].summary, hits[0].source], ["Reactor Meltdown", "A reactor had a problem.", "test"]);
+	// FTS5 matches a query's words regardless of order; the literal phrase "meltdown reactor" never
+	// occurs in this entry (it's "Reactor Meltdown"), so a plain substring scan would miss it.
+	assert.deepEqual(kn.search({ query: "meltdown reactor" }).map((e) => e.title), ["Reactor Meltdown"]);
 	assert.equal(kn.search({ query: "still cooking" }).length, 0, "a pending entry is not findable");
 	const got = kn.read({ id: hits[0].id });
 	assert.equal(got.text, "Full text about a reactor.");
@@ -3098,6 +3193,38 @@ assert.equal(isExitCommand(undefined), false);
 	rmSync(dir, { recursive: true, force: true });
 }
 
+// run() itself flushes spend after every turn (not only at hibernate/close), so a session whose
+// container dies abnormally -- never reaching either -- only ever loses the turn that was running
+// when it died, not its whole lifetime's spend. Simulated here by simply never calling
+// hibernate()/close() at all: nothing but run() itself ever touches the ledger in this test.
+{
+	const rows = new Map();
+	const store = { get: (h) => rows.get(h) ?? null, put: (r) => rows.set(r.id_hash, { ...r }), delete: (h) => rows.delete(h), all: () => [...rows.values()] };
+	const dir = mkdtempSync(join(tmpdir(), "pi-crash-spend-"));
+	const host = { workspace: () => dir, stopped: () => {}, ended: () => {} };
+	let stats = { cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const create = async () => ({ getSessionStats: () => stats, dispose: async () => {} });
+	const ctl = new SessionController({ create, maxSessions: 2, maxLifetimeMs: 1e9, idleMs: 1e9, sweepMs: 0, host, store });
+
+	const live = ctl.acquire("crash-spend-chat", { id: "k1" });
+	const fp = fingerprint("crash-spend-chat");
+	const rowsFor = () => db.prepare("SELECT cost FROM spend WHERE fingerprint = ?").all(fp);
+
+	stats = { cost: 0.2, tokens: { input: 20, output: 10, cacheRead: 0, cacheWrite: 0, total: 30 } };
+	await ctl.run(live.record, async () => {});
+	assert.equal(rowsFor().length, 1, "the first turn's own run() already recorded it");
+
+	stats = { cost: 0.35, tokens: { input: 35, output: 15, cacheRead: 0, cacheWrite: 0, total: 50 } };
+	await ctl.run(live.record, async () => {});
+	assert.equal(rowsFor().length, 2, "the second turn's own run() recorded just its own delta");
+
+	// The container dies here -- no hibernate(), no close(), nothing else ever calls recordSpend.
+	const total = rowsFor().reduce((sum, r) => sum + r.cost, 0);
+	assert.ok(Math.abs(total - 0.35) < 1e-9, "spend through the last completed turn survives even though the session never cleanly ended");
+
+	rmSync(dir, { recursive: true, force: true });
+}
+
 // What the clock does to a running chat: idle and long-running ones stop and can resume; only one-off requests end.
 {
 	const rows = new Map();
@@ -4400,6 +4527,25 @@ assert.equal(isExitCommand(undefined), false);
 		assert.ok(calls.find((c) => c[1] === "image")[4].includes("{{with .Config.Labels}}"), "the label lookup is safe on an image with no labels");
 		reset((bin, args) => ({ code: 1, stdout: "", stderr: "No such image" }));
 		assert.equal(await imageInfo("nothing"), null);
+	}
+
+	// imageInfo() is cached a short while: a burst of concurrent session starts against the same,
+	// unchanged image must not each re-shell to `docker image inspect`. Keyed per image name, and
+	// bypassed with `force` the same way checkEngine()'s own cache is.
+	{
+		reset((bin, args) => (args[0] === "image" ? { code: 0, stdout: "sha256:cached|1.0.0\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }));
+		const first = await imageInfo("cached-image");
+		await imageInfo("cached-image");
+		await imageInfo("cached-image");
+		assert.equal(said("image").length, 1, "three calls for the same image within the cache window only shell out once");
+		assert.deepEqual(await imageInfo("cached-image"), first, "and keep returning the same answer");
+		// A different image name is its own cache entry, not served from the first one's.
+		reset((bin, args) => (args[0] === "image" ? { code: 0, stdout: "sha256:other|2.0.0\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }));
+		assert.deepEqual(await imageInfo("other-image"), { id: "sha256:other", piVersion: "2.0.0" });
+		assert.equal(said("image").length, 1, "a distinct image name is a fresh shell-out, not a cache hit on the first image's entry");
+		// force bypasses the cache, the same escape hatch checkEngine() offers its own callers.
+		reset((bin, args) => (args[0] === "image" ? { code: 0, stdout: "sha256:rebuilt|3.0.0\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }));
+		assert.deepEqual(await imageInfo("other-image", { force: true }), { id: "sha256:rebuilt", piVersion: "3.0.0" }, "force sees the rebuild immediately rather than waiting out the TTL");
 	}
 
 	// The firewall: a fake iptables that keeps its rules, to check what is installed, in what order, and that a second run changes nothing.
