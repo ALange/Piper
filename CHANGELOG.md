@@ -2,6 +2,22 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.25.1] - 2026-12-14
+
+### Fixed
+- **A Signal conversation's bridge socket could vanish moments after a fresh session started**, even
+  though its Pi process was still very much alive -- breaking `piper_schedules`, memory, knowledge and
+  any other bridge tool call for the rest of that turn, while plain chat kept working off the
+  container's own model catalogue (so it looked like only "the bridge" had died, not the chat). Caused
+  by idle-reset and session rotation ending the *old* session and immediately letting a *new* one reuse
+  the exact same id (Signal's own client session id is deterministic per key/agent) without waiting for
+  the old session's cleanup -- killing its process, removing its container and socket -- to actually
+  finish; when that cleanup ran slightly late, it deleted the new session's just-created socket right
+  out from under it, since both shared the same filename. `sessions.close()` itself still returns the
+  instant it is scheduled, same as always; idle-reset, rotation, and the manual
+  `piper_signal_reset`/`piper_signal_reset_group` tools now wait for the old session to be fully gone
+  first. Confirmed against production.
+
 ## [1.25.0] - 2026-12-13
 
 ### Added

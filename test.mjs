@@ -3059,6 +3059,45 @@ assert.equal(isExitCommand(undefined), false);
 	rmSync(dir, { recursive: true, force: true });
 }
 
+// closeAndWait() resolves only once the old chat's own cleanup (dispose, then the container host's
+// ended()) has actually finished, not just started -- close() itself still returns the instant it is
+// scheduled, same as always, for every caller that does not need to wait. This is what signal.mjs's
+// own idle-reset and rotation lean on to avoid handing a fresh session the very same id (and so the
+// very same bridge socket filename) before the old one's socket has actually been removed -- see the
+// production incident its own doc comment (lib/sessions.mjs's closeAndWait) cites.
+{
+	const rows = new Map();
+	const store = { get: (h) => rows.get(h) ?? null, put: (r) => rows.set(r.id_hash, { ...r }), delete: (h) => rows.delete(h), all: () => [...rows.values()] };
+	const dir = mkdtempSync(join(tmpdir(), "pi-closewait-"));
+	const endedAt = [];
+	const host = {
+		workspace: () => dir,
+		stopped: () => {},
+		ended: async (h) => {
+			await new Promise((r) => setTimeout(r, 20)); // a slow container removal, same shape as a real one
+			endedAt.push(h);
+		},
+	};
+	const create = async () => ({ getSessionStats: () => ({ cost: 0, tokens: { total: 0 } }), dispose: async () => {} });
+	const ctl = new SessionController({ create, maxSessions: 2, maxLifetimeMs: 1e9, idleMs: 1e9, sweepMs: 0, host, store });
+
+	const live = ctl.acquire("close-wait-chat", { id: "k1" });
+	await ctl.run(live.record, async () => {});
+	const hash = chatIdHash("close-wait-chat");
+
+	assert.equal(ctl.close("close-wait-chat"), true, "close() itself still returns the instant it is scheduled");
+	assert.deepEqual(endedAt, [], "cleanup is still in flight -- close() does not wait for it");
+
+	const other = ctl.acquire("close-wait-chat-2", { id: "k1" });
+	await ctl.run(other.record, async () => {});
+	const hash2 = chatIdHash("close-wait-chat-2");
+
+	assert.equal(await ctl.closeAndWait("close-wait-chat-2"), true, "closeAndWait() reports the same thing close() would have");
+	assert.deepEqual(endedAt.sort(), [hash, hash2].sort(), "and only returns once its own cleanup (and the earlier close()'s, already in flight) has actually finished");
+
+	rmSync(dir, { recursive: true, force: true });
+}
+
 // What the clock does to a running chat: idle and long-running ones stop and can resume; only one-off requests end.
 {
 	const rows = new Map();
@@ -9479,13 +9518,13 @@ cd "$dir" && PROFILE_MAX_BYTES=$max exec node ${profileHelper} "\${rest[@]}"
 		const { credentialFor, chatIdHash, chatStore, sessions, scopedSessionId, signalClientSessionId } = await import("./server.mjs");
 		const credential = credentialFor(key.id, agent.id);
 		const scoped = scopedSessionId(credential, signalClientSessionId(key.id, agent.id));
-		assert.deepEqual(sched.reset(), { reset: true, wasRunning: false }, "nothing running yet");
+		assert.deepEqual(await sched.reset(), { reset: true, wasRunning: false }, "nothing running yet");
 
 		// Hibernated (stopped, but still resumable from its row) must be reset just as fully as a live
 		// one would be -- otherwise an idle chat would survive a reset and get silently resumed later.
 		chatStore.put({ id_hash: chatIdHash(scoped), key_id: key.id, workspace: "", created_at: Date.now(), last_used_at: Date.now(), requests: 1, named: 0, state_json: "{}" });
 		assert.equal(sessions.has(scoped), false, "not live, only a stored row");
-		assert.deepEqual(sched.reset(), { reset: true, wasRunning: true }, "still reports it ended something");
+		assert.deepEqual(await sched.reset(), { reset: true, wasRunning: true }, "still reports it ended something");
 		assert.equal(chatStore.get(chatIdHash(scoped)), null, "the hibernated row is gone");
 		assert.ok(recentAudit().some((a) => a.action === "signal.session.reset"));
 	}
