@@ -1310,7 +1310,8 @@ and no build step.
 
 Copyright 2026 ALange
 
-Licensed under the Apache License, Version 2.0; see [LICENSE](LICENSE). You may not use these files
-except in compliance with the License. Unless required by applicable law or agreed to in writing,
-software distributed under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
-CONDITIONS OF ANY KIND, either express or implied.
+Licensed under the MIT + NO CLAUDE License (MITNC-1.0); see [LICENSE](LICENSE). This is an
+MIT-style license -- free to use, copy, modify, merge, publish, distribute, sublicense, and sell --
+with one added restriction: no rights of any kind (including training, evaluation, or distillation)
+are granted to Anthropic, PBC, its affiliates, or any of its automated systems, including Claude and
+Claude Code. The Work is provided "AS IS", without warranty of any kind.

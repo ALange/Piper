@@ -7290,7 +7290,7 @@ assert.equal(isExitCommand(undefined), false);
 	assert.deepEqual((await get("/dashboard/docs/search.json")).json.hits, []);
 	const ab = await get("/dashboard/about.json");
 	assert.equal(ab.status, 200);
-	assert.deepEqual([ab.json.version, ab.json.author.name, ab.json.author.email, ab.json.license], [pkg.version, "Adam Lange", "piper@adamlange.pl", "Apache-2.0"]);
+	assert.deepEqual([ab.json.version, ab.json.author.name, ab.json.author.email, ab.json.license], [pkg.version, "Adam Lange", "piper@adamlange.pl", "LicenseRef-MITNC-1.0"]);
 	assert.ok(ab.json.changelog.length >= 4 && ab.json.installation.node);
 	// Locked dashboard: no handbook without signing in.
 	setPasswordHash(hashPassword("a long enough password"));
@@ -7303,11 +7303,14 @@ assert.equal(isExitCommand(undefined), false);
 	// The words that must not appear anywhere a reader sees: nothing about how Piper was made beyond its author.
 	// Model ids such as claude-haiku-4.5 are names of things Piper talks to, not claims about its making, so they are not counted.
 	const withoutModelIds = (text) => text.replace(/\bclaude-[a-z0-9.-]+/gi, "").replace(/\banthropic\/[a-z0-9.-]+/gi, "");
+	// The MITNC-1.0 license (LICENSE, and its summary in README/CHANGELOG) names Claude and Anthropic
+	// on purpose, to exclude them from the rights grant -- that's not a claim about Piper's own making.
+	const withoutLicenseNames = (text) => text.replace(/\bclaude[\w-]*/gi, "").replace(/\banthropic[\w-]*(,\s*pbc)?/gi, "");
 	const forbidden = /claude|anthropic|\bAI[- ](generated|assisted|built|written|powered)|generated (by|with) (an? )?(AI|LLM)|co-?authored|built with AI|written by AI|LLM-written|chatgpt|openai's? (codex|assistant) wrote/i;
 	const shipped = ["README.md", "DEPLOYMENT.md", "CHANGELOG.md", "package.json", "LICENSE", "dashboard.html", "deploy.sh", "piper.sh", ...readdirSync(new URL("./docs/", import.meta.url)).filter((n) => n.endsWith(".md")).map((n) => `docs/${n}`), ...readdirSync(new URL("./lib/", import.meta.url)).map((n) => `lib/${n}`)];
-	for (const file of shipped) assert.ok(!forbidden.test(withoutModelIds(readText(`./${file}`))), `${file} says nothing about AI authorship`);
-	assert.ok(!forbidden.test(JSON.stringify(about)), "nor does the About payload");
-	for (const html of Object.values(rendered)) assert.ok(!forbidden.test(withoutModelIds(html.html)));
+	for (const file of shipped) assert.ok(!forbidden.test(withoutLicenseNames(withoutModelIds(readText(`./${file}`)))), `${file} says nothing about AI authorship`);
+	assert.ok(!forbidden.test(withoutLicenseNames(withoutModelIds(JSON.stringify(about)))), "nor does the About payload");
+	for (const html of Object.values(rendered)) assert.ok(!forbidden.test(withoutLicenseNames(withoutModelIds(html.html))));
 }
 
 // Model speed: timed from each call's events, averaged per session, kept per model over time.

@@ -2,6 +2,14 @@
 
 All notable changes to Piper, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.26.1] - 2026-12-20
+
+### Changed
+- **Relicensed from Apache-2.0 to MITNC-1.0** ("MIT + NO CLAUDE", from
+  github.com/the-shop/mitnc) -- same MIT-style permissions for everyone else, with one
+  added clause reserving all rights (including training, evaluation, and distillation)
+  against Anthropic, PBC and its affiliates, including Claude and Claude Code.
+
 ## [1.26.0] - 2026-12-14
 
 ### Added

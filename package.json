@@ -1,8 +1,8 @@
 {
 	"name": "piper",
-	"version": "1.26.0",
+	"version": "1.26.1",
 	"private": true,
-	"license": "Apache-2.0",
+	"license": "LicenseRef-MITNC-1.0",
 	"author": {
 		"name": "Adam Lange",
 		"email": "piper@adamlange.pl"
